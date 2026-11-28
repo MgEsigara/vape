@@ -26,6 +26,10 @@
         html.light { color-scheme: light; }
         body { transition: background-color .25s ease, color .25s ease; }
             .no-scrollbar::-webkit-scrollbar { display: none; } .no-scrollbar { scrollbar-width: none; }
+            @keyframes ev-marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+        .ev-marquee { display: inline-flex; white-space: nowrap; will-change: transform; animation: ev-marquee 20s linear infinite; }
+        .ev-marquee-wrap:hover .ev-marquee { animation-play-state: paused; }
+        @media (prefers-reduced-motion: reduce) { .ev-marquee { animation: none; white-space: normal; flex-wrap: wrap; } }
     </style>
     <script>
         // Diagnostic : affiche un message si le site ne démarre pas
@@ -119,7 +123,9 @@
             messengerUrl: 'https://m.me/esigaramg',
             hideOutOfStock: false,
             welcomeTitle: 'Bienvenue sur Esigara.mg',
-            welcomeText: 'Trouvez instantanément votre matériel, e-liquide ou saveur préférée.'
+            welcomeText: 'Trouvez instantanément votre matériel, e-liquide ou saveur préférée.',
+            promoText: '',
+            promoImage: ''
         };
 
         const EMPTY_PRODUCT = { name: '', flavor: '', brand_id: '', category_id: '', short_description: '', box_content: '', product_type: '', is_promo: false, accessory_ids: [], specs: [], main_image_url: DEFAULT_IMG };
@@ -503,6 +509,32 @@
                     ))}
                 </optgroup>
             ));
+        }
+
+        function PromoTicker({ text, image }) {
+            const clean = (text || '').replace(/\s+/g, ' ').trim();
+            if (!clean && !image) return null;
+            const reps = Math.max(2, Math.ceil(70 / Math.max(clean.length, 1)));
+            const half = Array.from({ length: reps }, (_, i) => (
+                <span key={i} className="px-6 font-black tracking-wide">📣 {clean}</span>
+            ));
+            const track = clean ? (
+                <div className="ev-marquee-wrap overflow-hidden" role="status" aria-label={clean}>
+                    <div className="ev-marquee" style={{ animationDuration: Math.max(14, Math.round(clean.length * reps * 0.28)) + 's' }}>
+                        <span className="inline-flex">{half}</span>
+                        <span className="inline-flex" aria-hidden="true">{half}</span>
+                    </div>
+                </div>
+            ) : null;
+            if (image) {
+                return (
+                    <div className="relative overflow-hidden rounded-3xl border border-rose-500/40 shadow-xl bg-slate-900">
+                        <img src={image} alt={clean || 'Annonce promotion'} className="w-full max-h-72 sm:max-h-80 object-cover" />
+                        {track && <div className="absolute inset-x-0 bottom-0 bg-gradient-to-r from-rose-600/95 to-amber-500/95 text-white text-xs sm:text-sm py-2">{track}</div>}
+                    </div>
+                );
+            }
+            return <div className="rounded-2xl bg-gradient-to-r from-rose-600 to-amber-500 text-white text-xs sm:text-sm py-2.5 shadow-lg">{track}</div>;
         }
 
         function VariantBadges({ variant }) {
@@ -981,7 +1013,9 @@
                         messengerUrl: sData.messenger_url || DEFAULT_SETTINGS.messengerUrl,
                         hideOutOfStock: !!sData.hide_out_of_stock,
                         welcomeTitle: sData.welcome_title || DEFAULT_SETTINGS.welcomeTitle,
-                        welcomeText: sData.welcome_text || DEFAULT_SETTINGS.welcomeText
+                        welcomeText: sData.welcome_text || DEFAULT_SETTINGS.welcomeText,
+                        promoText: sData.promo_text || '',
+                        promoImage: sData.promo_image || ''
                     });
                 }
             };
@@ -1221,11 +1255,17 @@
                     messenger_url: cfg.messengerUrl,
                     hide_out_of_stock: !!cfg.hideOutOfStock
                 };
-                let { error } = await supabaseClient.from('settings').upsert([{ ...base, welcome_title: cfg.welcomeTitle, welcome_text: cfg.welcomeText }]);
-                if (error && /welcome_/.test(error.message)) {
-                    ({ error } = await supabaseClient.from('settings').upsert([base]));
-                    if (error) return alert("Erreur d'enregistrement des paramètres : " + error.message);
-                    return alert("Paramètres enregistrés, SAUF la phrase d'accueil : il manque deux colonnes dans Supabase.\n\nExécutez dans le SQL Editor :\nalter table public.settings add column if not exists welcome_title text, add column if not exists welcome_text text;\nnotify pgrst, 'reload schema';");
+                const full = { ...base, welcome_title: cfg.welcomeTitle, welcome_text: cfg.welcomeText, promo_text: cfg.promoText || '', promo_image: cfg.promoImage || '' };
+                let { error } = await supabaseClient.from('settings').upsert([full]);
+                if (error) {
+                    const missing = ['welcome_title', 'welcome_text', 'promo_text', 'promo_image'].filter(k => error.message.includes(k));
+                    if (missing.length > 0) {
+                        const rest = { ...full };
+                        missing.forEach(k => { delete rest[k]; });
+                        ({ error } = await supabaseClient.from('settings').upsert([rest]));
+                        if (error) return alert("Erreur d'enregistrement des paramètres : " + error.message);
+                        return alert("Paramètres enregistrés, SAUF : " + missing.join(', ') + ". Il manque des colonnes dans Supabase.\n\nExécutez dans le SQL Editor :\nalter table public.settings add column if not exists welcome_title text, add column if not exists welcome_text text, add column if not exists promo_text text, add column if not exists promo_image text;\nnotify pgrst, 'reload schema';");
+                    }
                 }
                 if (error) return alert("Erreur d'enregistrement des paramètres : " + error.message);
                 try { localStorage.removeItem('esigara_catalog_v1'); } catch (e) {}
@@ -2073,11 +2113,12 @@
 
                                 {currentView === 'home' && (
                                     <div className="space-y-12 py-6">
+                                        <PromoTicker text={settings.promoText} image={settings.promoImage} />
                                         <div className="text-center max-w-2xl mx-auto space-y-2">
                                             <h1 className="text-3xl font-black text-slate-100 tracking-tight">{settings.welcomeTitle}</h1>
                                             <p className="text-sm text-slate-400 whitespace-pre-line">{settings.welcomeText}</p>
                                             {adminUnlocked && !welcomeDraft && (
-                                                <button onClick={() => setWelcomeDraft({ title: settings.welcomeTitle, text: settings.welcomeText })} className="mt-2 px-3 py-1.5 bg-amber-500/10 text-amber-400 border border-amber-500/30 rounded-lg text-[11px] font-bold">✏️ Modifier l'annonce d'accueil</button>
+                                                <button onClick={() => setWelcomeDraft({ title: settings.welcomeTitle, text: settings.welcomeText, promoText: settings.promoText || '', promoImage: settings.promoImage || '' })} className="mt-2 px-3 py-1.5 bg-amber-500/10 text-amber-400 border border-amber-500/30 rounded-lg text-[11px] font-bold">✏️ Modifier l'accueil et l'annonce promo</button>
                                             )}
                                             {adminUnlocked && welcomeDraft && (
                                                 <div className="mt-3 text-left bg-slate-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
@@ -2089,9 +2130,26 @@
                                                         <label className="text-[10px] text-slate-400 font-bold uppercase">Message / annonce (retours à la ligne autorisés)</label>
                                                         <textarea rows="3" value={welcomeDraft.text} onChange={e => setWelcomeDraft({ ...welcomeDraft, text: e.target.value })} className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-teal-500" />
                                                     </div>
+                                                    <div className="border-t border-slate-800 pt-3 space-y-2">
+                                                        <label className="text-[10px] text-rose-400 font-bold uppercase">📣 Annonce promo défilante (laisser vide pour la masquer)</label>
+                                                        <input type="text" value={welcomeDraft.promoText} onChange={e => setWelcomeDraft({ ...welcomeDraft, promoText: e.target.value })} placeholder="Ex : -15 % sur tous les e-liquides jusqu'à dimanche !" className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-rose-500" />
+                                                        {welcomeDraft.promoImage && (
+                                                            <div className="relative">
+                                                                <img src={welcomeDraft.promoImage} alt="" className="w-full max-h-40 object-cover rounded-xl border border-slate-800" />
+                                                                <button type="button" onClick={() => setWelcomeDraft({ ...welcomeDraft, promoImage: '' })} className="absolute top-2 right-2 px-2 py-1 bg-rose-500 text-white rounded-lg text-[10px] font-bold">Retirer l'image</button>
+                                                            </div>
+                                                        )}
+                                                        <input type="file" accept="image/*" onChange={async (e) => {
+                                                            const f = e.target.files?.[0]; if (!f) return;
+                                                            const url = await uploadImageToSupabase(f);
+                                                            if (url) setWelcomeDraft(d => ({ ...d, promoImage: url }));
+                                                            e.target.value = '';
+                                                        }} className="w-full text-[11px] text-slate-400" />
+                                                        <p className="text-[10px] text-slate-500">Image large conseillée (ex. 1200×500). Le texte défile sur le bas de l'image.</p>
+                                                    </div>
                                                     <div className="flex gap-2">
                                                         <button onClick={async () => {
-                                                            const next = { ...settings, welcomeTitle: welcomeDraft.title.trim() || DEFAULT_SETTINGS.welcomeTitle, welcomeText: welcomeDraft.text.trim() || DEFAULT_SETTINGS.welcomeText };
+                                                            const next = { ...settings, promoText: welcomeDraft.promoText.trim(), promoImage: welcomeDraft.promoImage || '', welcomeTitle: welcomeDraft.title.trim() || DEFAULT_SETTINGS.welcomeTitle, welcomeText: welcomeDraft.text.trim() || DEFAULT_SETTINGS.welcomeText };
                                                             setSettings(next);
                                                             setWelcomeDraft(null);
                                                             await handleSaveSettings(next);
